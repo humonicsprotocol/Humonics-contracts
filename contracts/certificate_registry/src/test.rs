@@ -332,3 +332,102 @@ fn test_revoke_by_issuer_and_trusted_oracle() {
     client.revoke_by_issuer(&cert_id, &issuer, &symbol_short!("self"));
     assert!(!client.is_certified(&content_hash));
 }
+
+#[test]
+fn test_paid_issuance_with_sac_fee_and_c2pa_and_expiration() {
+    use soroban_sdk::testutils::Ledger as _;
+    use soroban_sdk::token::{Client as TokenClient, StellarAssetClient};
+
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().set_timestamp(1000);
+
+    let admin = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(admin.clone());
+    let token_id = sac.address();
+    StellarAssetClient::new(&env, &token_id).mint(&payer, &1000);
+
+    let verifier_address = env.register(MockVerifier, ());
+    let client = CertificateRegistryClient::new(&env, &env.register(CertificateRegistry, ()));
+    client.initialize(&admin, &verifier_address);
+    client.set_fee_config(&token_id, &treasury, &250);
+
+    env.as_contract(&verifier_address, || {
+        env.storage().instance().set(&symbol_short!("result"), &true);
+    });
+
+    let content_hash = BytesN::from_array(&env, &[11u8; 32]);
+    let c2pa_hash = BytesN::from_array(&env, &[22u8; 32]);
+    let zk_proof = soroban_sdk::Bytes::from_slice(&env, b"proof_data");
+    let mut public_signals = Vec::new(&env);
+    public_signals.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+    public_signals.push_back(content_hash.clone().into_val(&env));
+    public_signals.push_back(1000u64.into_val(&env));
+
+    let did = payer.to_string();
+    let cert_id = client.issue_certificate_paid(
+        &payer,
+        &content_hash,
+        &zk_proof,
+        &public_signals,
+        &did,
+        &symbol_short!("art"),
+        &2000u64,
+        &c2pa_hash,
+    );
+
+    let token_client = TokenClient::new(&env, &token_id);
+    assert_eq!(token_client.balance(&payer), 750);
+    assert_eq!(token_client.balance(&treasury), 250);
+
+    // C2PA & DID lookup
+    assert_eq!(client.get_cert_by_c2pa(&c2pa_hash).unwrap().id, cert_id);
+    assert_eq!(client.get_certificates_by_did(&did).len(), 1);
+    assert!(client.is_certified(&content_hash));
+    assert!(!client.is_expired(&cert_id));
+
+    // Advance ledger past expiration
+    env.ledger().set_timestamp(2000);
+    assert!(client.is_expired(&cert_id));
+    assert!(!client.is_certified(&content_hash));
+}
+
+#[test]
+fn test_issue_batch_and_did_listing() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let verifier_address = env.register(MockVerifier, ());
+    let client = CertificateRegistryClient::new(&env, &env.register(CertificateRegistry, ()));
+    client.initialize(&admin, &verifier_address);
+
+    env.as_contract(&verifier_address, || {
+        env.storage().instance().set(&symbol_short!("result"), &true);
+    });
+
+    let did = Address::generate(&env).to_string();
+    let mut items = Vec::new(&env);
+    for i in 1u8..=3u8 {
+        let content_hash = BytesN::from_array(&env, &[i + 30; 32]);
+        let mut signals = Vec::new(&env);
+        signals.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+        signals.push_back(content_hash.clone().into_val(&env));
+        signals.push_back(1000u64.into_val(&env));
+        items.push_back(humonics_shared::BatchIssueItem {
+            content_hash,
+            zk_proof: soroban_sdk::Bytes::from_slice(&env, b"proof_data"),
+            public_signals: signals,
+            did: did.clone(),
+            content_type: symbol_short!("text"),
+            expires_at: 0,
+            c2pa_hash: BytesN::from_array(&env, &[0u8; 32]),
+        });
+    }
+
+    let ids = client.issue_batch(&items);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(client.get_certificates_by_did(&did).len(), 3);
+}

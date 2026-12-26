@@ -58,6 +58,26 @@ pub struct GatewayConfig {
     pub certificate_registry_address: Address,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FeeConfig {
+    pub fee_token: Address,
+    pub treasury: Address,
+    pub issuance_fee: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchIssueItem {
+    pub content_hash: BytesN<32>,
+    pub zk_proof: soroban_sdk::Bytes,
+    pub public_signals: Vec<soroban_sdk::Val>,
+    pub did: String,
+    pub content_type: Symbol,
+    pub expires_at: u64,
+    pub c2pa_hash: BytesN<32>,
+}
+
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum HumonicsError {
