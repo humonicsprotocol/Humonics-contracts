@@ -1,335 +1,136 @@
 # Humonics Soroban Smart Contracts
 
-A comprehensive suite of Soroban smart contracts for the Humonics protocol, providing on-chain trust layer with certificate management, verification gateway, and staking functionality.
+A suite of Soroban smart contracts (`soroban-sdk` 30.1.0 / Stellar Protocol 25+) providing the on-chain trust and ZK verification layer for the Humonics protocol.
 
-## Overview
+---
 
-This repository contains three core contracts that work together to provide a secure and decentralized verification system:
+## Contracts
 
-1. **CertificateRegistry** - Manages issuance and revocation of cryptographic certificates
-2. **VerificationGateway** - Provides verification services for content certificates
-3. **HUMToken** - Governance and staking token with slashing mechanisms
+1. **`Groth16Verifier`** (`contracts/groth16_verifier`) — Standalone, reusable BN254 (`alt_bn128`) Groth16 verifier using Soroban native `env.crypto().bn254()` host functions (`g1_msm`, `g1_add`, `pairing_check`). See [`contracts/groth16_verifier/README.md`](./contracts/groth16_verifier/README.md).
+2. **`CertificateRegistry`** (`contracts/certificate_registry`) — Manages issuance, expiration, C2PA manifest indexing, DID indexing, oracle key allowlisting, SAC protocol fees, and governance/issuer revocation.
+3. **`VerificationGateway`** (`contracts/verification_gateway`) — Public verification entrypoint supporting single, batch, and C2PA manifest hash verification with expiration and revocation checks.
+4. **`HUMToken`** (`contracts/hum_token`) — Governance and staking token with slashing support.
+
+---
 
 ## Architecture
 
 ```
 ┌─────────────────────┐    ┌─────────────────────┐    ┌─────────────────────┐
-│  CertificateRegistry│    │ VerificationGateway │    │     HUMToken        │
+│   Groth16Verifier   │◄───│ CertificateRegistry │◄───│ VerificationGateway │
 │                     │    │                     │    │                     │
-│ • Issue Certificates│◄──►│ • Verify Content    │    │ • Staking           │
-│ • Revoke Certificates│    │ • Batch Verification│    │ • Slashing          │
-│ • Store Metadata    │    │ • Error Handling    │    │ • Transfers         │
+│ • Native BN254      │    │ • Single & Batch    │    │ • verify()          │
+│   pairing_check     │    │ • SAC XLM/USDC Fees │    │ • batch_verify()    │
+│ • Admin VK updates  │    │ • C2PA & DID Index  │    │ • verify_c2pa()     │
+│                     │    │ • Expiration (TTL)  │    │                     │
 └─────────────────────┘    └─────────────────────┘    └─────────────────────┘
 ```
 
-## Features
+---
 
-### CertificateRegistry
-- Zero-knowledge proof verification
-- Content hash indexing
-- DID-based authorization
-- Revocation support
-- Configurable governance
+## Live Stellar Testnet Deployment
 
-### VerificationGateway
-- Single and batch verification
-- Efficient certificate lookup
-- Comprehensive error reporting
-- Registry update capability
+| Contract | Testnet Contract ID |
+|---|---|
+| `Groth16Verifier` | `CDSKOI5QW24CMNG4WSO2YD7XQGNJK2LJ3TRGHEKRON2HGXRTDG762O7M` |
+| `CertificateRegistry` | `CBCAQJVMLVYTLN7QPSROVPJOG3VG4TRG4ULFO7XIKIXB66XQVM3QYFI4` |
+| `VerificationGateway` | `CA3JNL6IJKX3UQFOAW3PEEWTEFM4F5QW6R3PNQDNGY47C2ZFRMCKJ7QJ` |
+| `HUMToken` | `CCGOH7MEXCBUPPP2CSPWKZGOV7PVJMWNKH4A2HDKJHB7NCJ2UBHGGKXA` |
 
-### HUMToken
-- ERC20-like token functionality
-- Staking with minimum/maximum limits
-- Admin-controlled slashing
-- Total supply tracking
-- Configurable parameters
+---
 
-## Security Features
+## Prerequisites & Build
 
-- **Authentication**: All state-changing functions require `env.require_auth()`
-- **Authorization**: Role-based access control for admin functions
-- **Input Validation**: Comprehensive validation of all inputs
-- **Error Handling**: Proper error codes without panics
-- **Storage Security**: Appropriate storage patterns for different data types
+- Rust 1.84+ with `wasm32v1-none` target (`rustup target add wasm32v1-none`)
+- Stellar CLI `v30.0.0+` (`stellar`)
 
-## Quick Start
-
-### Prerequisites
-
-- Rust 1.70+ with `wasm32-unknown-unknown` target
-- Stellar CLI (`soroban-cli`)
-- Testnet or mainnet account with sufficient balance
-
-### Installation
+> **Note:** `soroban-sdk` 30.1.0 requires `stellar contract build` (target `wasm32v1-none`) rather than `cargo build --target wasm32-unknown-unknown`.
 
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd soroban-contracts
+# Run all workspace unit tests (29 tests)
+cargo test --workspace
 
-# Install Rust target
-rustup target add wasm32-unknown-unknown
-
-# Build contracts
-cargo build --target wasm32-unknown-unknown --release
+# Build optimized release WASM contracts
+stellar contract build
 ```
 
-### Deployment
+---
+
+## Deployment
 
 ```bash
-# Set environment variables
-export SOROBAN_TESTNET_SECRET="your_testnet_secret"
-
-# Deploy contracts (testnet)
-./scripts/deploy.sh testnet certificate_registry
-./scripts/deploy.sh testnet verification_gateway
-./scripts/deploy.sh testnet hum_token
-
-# Initialize contracts
-./scripts/invoke.sh testnet certificate_registry initialize GGOVERNANCE_ADDRESS GVERIFIER_ADDRESS
-./scripts/invoke.sh testnet verification_gateway initialize GCERTIFICATE_REGISTRY_ADDRESS
-./scripts/invoke.sh testnet hum_token initialize GADMIN_ADDRESS 1000000000
+export SOROBAN_SOURCE_ACCOUNT="deployer"
+./scripts/deploy_and_verify.sh testnet
 ```
 
-## Testing
-
-Run the comprehensive test suite:
-
-```bash
-# Run all tests
-cargo test
-
-# Run specific contract tests
-cargo test --test certificate_registry_test
-cargo test --test verification_gateway_test
-cargo test --test hum_token_test
-```
+---
 
 ## Contract Interfaces
 
-### CertificateRegistry
+### `Groth16Verifier`
 
 ```rust
-pub fn issue_certificate(
-    env: Env,
-    content_hash: BytesN<32>,
-    zk_proof: Bytes,
-    public_signals: Vec<Val>,
-    did: String,
-    content_type: Symbol,
-) -> Result<BytesN<32>, CertificateRegistryError>;
-
-pub fn revoke_certificate(
-    env: Env,
-    cert_id: BytesN<32>,
-    reason: Symbol,
-) -> Result<(), CertificateRegistryError>;
-
-pub fn get_certificate(
-    env: Env,
-    cert_id: BytesN<32>,
-) -> Option<Certificate>;
-
-pub fn is_certified(
-    env: Env,
-    content_hash: BytesN<32>,
-) -> bool;
-
-pub fn initialize(
-    env: Env,
-    governance_address: Address,
-    proof_verifier_address: Address,
-);
+pub fn initialize(env: Env, admin: Address, vk: VerificationKey) -> Result<(), VerifierError>;
+pub fn update_vk(env: Env, vk: VerificationKey) -> Result<(), VerifierError>;
+pub fn get_vk(env: Env) -> Result<VerificationKey, VerifierError>;
+pub fn verify_groth16(env: Env, proof: Groth16Proof, public_inputs: Vec<U256>) -> Result<bool, VerifierError>;
+pub fn verify(env: Env, proof: Bytes, public_signals: Vec<Val>) -> bool;
 ```
 
-### VerificationGateway
+### `CertificateRegistry`
 
 ```rust
-pub fn verify(
-    env: Env,
-    content_hash: BytesN<32>,
-) -> Result<VerificationResult, VerificationGatewayError>;
-
-pub fn batch_verify(
-    env: Env,
-    content_hashes: Vec<BytesN<32>>,
-) -> Result<Vec<VerificationResult>, VerificationGatewayError>;
-
-pub fn initialize(
-    env: Env,
-    certificate_registry_address: Address,
-);
-
-pub fn update_registry(
-    env: Env,
-    new_registry_address: Address,
-);
+pub fn initialize(env: Env, governance_address: Address, proof_verifier_address: Address);
+pub fn issue_certificate(env: Env, content_hash: BytesN<32>, zk_proof: Bytes, public_signals: Vec<Val>, did: String, content_type: Symbol) -> Result<BytesN<32>, HumonicsError>;
+pub fn issue_certificate_paid(env: Env, payer: Address, content_hash: BytesN<32>, zk_proof: Bytes, public_signals: Vec<Val>, did: String, content_type: Symbol, expires_at: u64, c2pa_hash: BytesN<32>) -> Result<BytesN<32>, HumonicsError>;
+pub fn issue_batch(env: Env, items: Vec<BatchIssueItem>) -> Result<Vec<BytesN<32>>, HumonicsError>;
+pub fn revoke_certificate(env: Env, cert_id: BytesN<32>, reason: Symbol) -> Result<(), HumonicsError>;
+pub fn revoke_by_issuer(env: Env, cert_id: BytesN<32>, issuer: Address, reason: Symbol) -> Result<(), HumonicsError>;
+pub fn set_fee_config(env: Env, fee_token: Address, treasury: Address, issuance_fee: i128) -> Result<(), HumonicsError>;
+pub fn get_fee_config(env: Env) -> Option<FeeConfig>;
+pub fn set_trusted_oracle(env: Env, oracle_ax: BytesN<32>, oracle_ay: BytesN<32>, enabled: bool) -> Result<(), HumonicsError>;
+pub fn is_trusted_oracle(env: Env, oracle_ax: BytesN<32>, oracle_ay: BytesN<32>) -> bool;
+pub fn get_certificate(env: Env, cert_id: BytesN<32>) -> Option<Certificate>;
+pub fn get_cert_by_c2pa(env: Env, c2pa_hash: BytesN<32>) -> Option<Certificate>;
+pub fn get_certificates_by_did(env: Env, did: String) -> Vec<BytesN<32>>;
+pub fn get_expiration(env: Env, cert_id: BytesN<32>) -> u64;
+pub fn is_expired(env: Env, cert_id: BytesN<32>) -> bool;
+pub fn is_certified(env: Env, content_hash: BytesN<32>) -> bool;
+pub fn get_cert_id_by_hash(env: Env, content_hash: BytesN<32>) -> BytesN<32>;
 ```
 
-### HUMToken
+### `VerificationGateway`
+
+```rust
+pub fn initialize(env: Env, certificate_registry_address: Address);
+pub fn update_registry(env: Env, new_registry_address: Address);
+pub fn verify(env: Env, content_hash: BytesN<32>) -> Result<VerificationResult, VerificationGatewayError>;
+pub fn verify_c2pa(env: Env, c2pa_hash: BytesN<32>) -> Result<VerificationResult, HumonicsError>;
+pub fn batch_verify(env: Env, content_hashes: Vec<BytesN<32>>) -> Result<Vec<VerificationResult>, VerificationGatewayError>;
+```
+
+### `HUMToken`
 
 ```rust
 pub fn initialize(env: Env, admin: Address, initial_supply: i128);
-
 pub fn stake(env: Env, amount: i128, staker: Address) -> Result<(), HUMTokenError>;
-
 pub fn unstake(env: Env, amount: i128, staker: Address) -> Result<(), HUMTokenError>;
-
 pub fn slash(env: Env, staker: Address, amount: i128, reason: Symbol) -> Result<(), HUMTokenError>;
-
 pub fn get_stake(env: Env, staker: Address) -> i128;
-
 pub fn transfer(env: Env, from: Address, to: Address, amount: i128) -> Result<(), HUMTokenError>;
-
 pub fn balance(env: Env, account: Address) -> i128;
-
 pub fn total_supply(env: Env) -> i128;
-
 pub fn total_staked(env: Env) -> i128;
 ```
 
-## Data Types
-
-### Certificate
-```rust
-pub struct Certificate {
-    pub id: BytesN<32>,
-    pub content_hash: BytesN<32>,
-    pub human_commitment: BytesN<32>,
-    pub did: String,
-    pub content_type: Symbol,
-    pub issued_at: u64,
-    pub revoked_at: Option<u64>,
-}
-```
-
-### VerificationResult
-```rust
-pub struct VerificationResult {
-    pub certified: bool,
-    pub certificate: Option<Certificate>,
-    pub error: Option<Symbol>,
-}
-```
-
-### StakeInfo
-```rust
-pub struct StakeInfo {
-    pub amount: i128,
-    pub staked_at: u64,
-    pub last_slashed_at: Option<u64>,
-}
-```
-
-## Error Handling
-
-All contracts use comprehensive error enums with meaningful error codes:
-
-```rust
-#[contracterror]
-pub enum HumonicsError {
-    AlreadyCertified = 1,
-    InvalidProof = 2,
-    CertNotFound = 3,
-    Unauthorized = 4,
-    AlreadyRevoked = 5,
-    InsufficientStake = 6,
-    InsufficientBalance = 7,
-    InvalidAmount = 8,
-    NotStaked = 9,
-    AlreadyStaked = 10,
-    CannotSlashBelowZero = 11,
-    CertificateRegistryNotSet = 12,
-    VerificationFailed = 13,
-    InvalidInputs = 14,
-}
-```
-
-## Storage Patterns
-
-- **Instance Storage**: Configuration and contract state
-- **Persistent Storage**: User data that persists across upgrades
-- **Temporary Storage**: Ephemeral data for single transactions
-
-## Gas Optimization
-
-- Efficient storage key usage
-- Minimal cross-contract calls
-- Optimized data structures
-- Batch operations where possible
+---
 
 ## Security Considerations
 
-- Never store PII on-chain
-- All external inputs are untrusted until verified
-- Comprehensive input validation
-- Role-based access control
-- Audit trail for all operations
-
-## Development
-
-### Building
-
-```bash
-# Development build
-cargo build
-
-# Release build (optimized)
-cargo build --target wasm32-unknown-unknown --release
-```
-
-### Testing
-
-```bash
-# Run all tests
-cargo test
-
-# Run with output
-cargo test -- --nocapture
-
-# Run specific test
-cargo test test_issue_certificate_happy_path
-```
-
-### Linting
-
-```bash
-# Run clippy
-cargo clippy -- -D warnings
-
-# Format code
-cargo fmt
-```
-
-## Deployment Scripts
-
-### deploy.sh
-Automates contract deployment to testnet or mainnet with environment file management.
-
-### invoke.sh
-Provides a comprehensive CLI for contract method invocation with argument validation.
-
-## Environment Variables
-
-- `SOROBAN_TESTNET_SECRET`: Testnet account secret
-- `SOROBAN_MAINNET_SECRET`: Mainnet account secret
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Add comprehensive tests
-4. Ensure all tests pass
-5. Submit a pull request
+- **BN254 Scalar Field Matching**: `CertificateRegistry` compares `content_hash` modulo the BN254 scalar field (`Bn254Fr`) so 256-bit SHA-256 digests reduced by Circom/`snarkjs` match on-chain.
+- **Issuer & Governance Revocation**: `revoke_by_issuer` accepts both raw `G...` addresses and `did:stellar:G...` DIDs with `issuer.require_auth()`.
+- **Mainnet Audit**: Do not deploy to mainnet without a completed third-party security audit.
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Security Audit
-
-⚠️ **IMPORTANT**: Do not deploy to mainnet without a completed security audit.
-
-## Support
-
-For questions and support, please open an issue in the repository.
+MIT License — see [LICENSE](./LICENSE).
