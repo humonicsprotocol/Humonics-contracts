@@ -5,10 +5,11 @@ members = [
     "contracts/verification_gateway", 
     "contracts/hum_token",
     "contracts/humonics-shared",
+    "contracts/groth16_verifier",
 ]
 
 [workspace.dependencies]
-soroban-sdk = "21.7.7"
+soroban-sdk = "30.1.0"
 
 [profile.release]
 opt-level = "z"

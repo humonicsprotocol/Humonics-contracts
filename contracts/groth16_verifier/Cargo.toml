@@ -1,0 +1,18 @@
+[package]
+name = "groth16-verifier"
+version = "0.1.0"
+edition = "2021"
+description = "Reusable Groth16 BN254 zero-knowledge proof verifier for Stellar Soroban (Protocol 25+)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+ark-bn254 = "0.5.0"
+ark-ec = "0.5.0"
+ark-ff = "0.5.0"
