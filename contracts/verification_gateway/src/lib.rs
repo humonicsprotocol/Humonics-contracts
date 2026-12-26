@@ -67,6 +67,49 @@ impl VerificationGateway {
         }
     }
 
+    /// Verifies a certificate by its C2PA manifest SHA-256 hash.
+    pub fn verify_c2pa(
+        env: Env,
+        c2pa_hash: BytesN<32>,
+    ) -> Result<VerificationResult, HumonicsError> {
+        if c2pa_hash == BytesN::from_array(&env, &[0u8; 32]) {
+            return Err(HumonicsError::InvalidInputs);
+        }
+
+        let config: GatewayConfig = env.storage().instance()
+            .get(&CONFIG_KEY)
+            .ok_or(HumonicsError::CertificateRegistryNotSet)?;
+
+        let mut args: Vec<Val> = Vec::new(&env);
+        args.push_back(c2pa_hash.into_val(&env));
+        let certificate: Option<Certificate> = env.invoke_contract::<Option<Certificate>>(
+            &config.certificate_registry_address,
+            &Symbol::new(&env, "get_cert_by_c2pa"),
+            args,
+        );
+
+        match certificate {
+            Some(cert) => {
+                if cert.revoked_at.is_some() {
+                    return Ok(VerificationResult::Revoked(cert));
+                }
+                let mut exp_args: Vec<Val> = Vec::new(&env);
+                exp_args.push_back(cert.id.clone().into_val(&env));
+                let expired: bool = env.invoke_contract::<bool>(
+                    &config.certificate_registry_address,
+                    &Symbol::new(&env, "is_expired"),
+                    exp_args,
+                );
+                if expired {
+                    Ok(VerificationResult::NotCertified(symbol_short!("expired")))
+                } else {
+                    Ok(VerificationResult::Certified(cert))
+                }
+            }
+            None => Ok(VerificationResult::NotCertified(symbol_short!("not_found"))),
+        }
+    }
+
     pub fn batch_verify(
         env: Env,
         content_hashes: Vec<BytesN<32>>,

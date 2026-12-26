@@ -22,6 +22,14 @@ impl MockRegistry {
     pub fn get_certificate(env: Env, _cert_id: BytesN<32>) -> Option<Certificate> {
         env.storage().instance().get(&symbol_short!("cert"))
     }
+
+    pub fn get_cert_by_c2pa(env: Env, _c2pa_hash: BytesN<32>) -> Option<Certificate> {
+        env.storage().instance().get(&symbol_short!("cert"))
+    }
+
+    pub fn is_expired(env: Env, _cert_id: BytesN<32>) -> bool {
+        env.storage().instance().get(&symbol_short!("expired")).unwrap_or(false)
+    }
 }
 
 fn setup_gateway(env: &Env) -> (VerificationGatewayClient, Address) {
@@ -135,4 +143,23 @@ fn test_batch_verify() {
     assert_eq!(results.len(), 2);
     assert!(matches!(results.get(0).unwrap(), VerificationResult::NotCertified(_)));
     assert!(matches!(results.get(1).unwrap(), VerificationResult::NotCertified(_)));
+}
+
+#[test]
+fn test_verify_c2pa_certified_and_expired() {
+    let env = Env::default();
+    let (client, registry_address) = setup_gateway(&env);
+    let cert = make_cert(&env, false);
+    let c2pa_hash = BytesN::from_array(&env, &[66u8; 32]);
+
+    env.as_contract(&registry_address, || {
+        env.storage().instance().set(&symbol_short!("cert"), &cert);
+        env.storage().instance().set(&symbol_short!("expired"), &false);
+    });
+    assert!(matches!(client.verify_c2pa(&c2pa_hash), VerificationResult::Certified(_)));
+
+    env.as_contract(&registry_address, || {
+        env.storage().instance().set(&symbol_short!("expired"), &true);
+    });
+    assert!(matches!(client.verify_c2pa(&c2pa_hash), VerificationResult::NotCertified(_)));
 }
