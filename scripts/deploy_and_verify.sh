@@ -7,9 +7,9 @@ NETWORK="${1:-testnet}"
 SOURCE_ACCOUNT="${SOROBAN_SOURCE_ACCOUNT:-humonics-deployer}"
 
 echo "Building Soroban WASM contracts..."
-cargo build --target wasm32-unknown-unknown --release
+stellar contract build
 
-WASM_DIR="target/wasm32-unknown-unknown/release"
+WASM_DIR="target/wasm32v1-none/release"
 
 echo "Deploying Groth16Verifier to $NETWORK..."
 VERIFIER_ID=$(stellar contract deploy --wasm "$WASM_DIR/groth16_verifier.wasm" --source "$SOURCE_ACCOUNT" --network "$NETWORK")

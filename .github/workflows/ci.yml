@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Soroban workspace tests
+        run: cargo test --workspace
+      - name: Install Stellar CLI
+        run: cargo install --locked stellar-cli --version 30.0.1
+      - name: Build release WASM contracts
+        run: stellar contract build
