@@ -1,5 +1,8 @@
 #![no_std]
-use soroban_sdk::{symbol_short, Address, BytesN, Bytes, Symbol, Vec, Val, Env, IntoVal, TryFromVal, xdr::ToXdr, String};
+use soroban_sdk::{
+    crypto::bn254::Bn254Fr, symbol_short, Address, Bytes, BytesN, Env, IntoVal, String, Symbol,
+    TryFromVal, Val, Vec, xdr::ToXdr,
+};
 use humonics_shared::{Certificate, RegistryConfig, HumonicsError, CONFIG_KEY};
 
 mod test;
@@ -35,11 +38,16 @@ impl CertificateRegistry {
         let cert_tuple = (content_hash.clone(), did.clone(), content_type.clone(), env.ledger().timestamp());
         let cert_id = env.crypto().sha256(&cert_tuple.to_xdr(&env));
 
+        if public_signals.len() < 3 {
+            return Err(HumonicsError::InvalidProof);
+        }
+
         let human_commitment: BytesN<32> = public_signals.get(0).unwrap().into_val(&env);
         let content_hash_signal: BytesN<32> = public_signals.get(1).unwrap().into_val(&env);
         let timestamp: u64 = public_signals.get(2).unwrap().into_val(&env);
 
-        if content_hash_signal != content_hash {
+        // Compare modulo BN254 scalar field `r` so 256-bit SHA-256 hashes reduced by Circom/snarkjs match.
+        if Bn254Fr::from_bytes(content_hash_signal) != Bn254Fr::from_bytes(content_hash.clone()) {
             return Err(HumonicsError::InvalidProof);
         }
 
@@ -81,6 +89,57 @@ impl CertificateRegistry {
         env.storage().persistent().set(&cert_id, &certificate);
 
         Ok(())
+    }
+
+    /// Allows the original issuer (matching `certificate.did`) to revoke their own certificate.
+    pub fn revoke_by_issuer(
+        env: Env,
+        cert_id: BytesN<32>,
+        issuer: Address,
+        _reason: Symbol,
+    ) -> Result<(), HumonicsError> {
+        issuer.require_auth();
+
+        let mut certificate: Certificate = env.storage().persistent()
+            .get(&cert_id)
+            .ok_or(HumonicsError::CertNotFound)?;
+
+        if certificate.revoked_at.is_some() {
+            return Err(HumonicsError::AlreadyRevoked);
+        }
+
+        if certificate.did != issuer.to_string() {
+            return Err(HumonicsError::Unauthorized);
+        }
+
+        certificate.revoked_at = Some(env.ledger().timestamp());
+        env.storage().persistent().set(&cert_id, &certificate);
+
+        Ok(())
+    }
+
+    /// Governance-only allowlist for rotatable BabyJubJub oracle public keys.
+    pub fn set_trusted_oracle(
+        env: Env,
+        oracle_ax: BytesN<32>,
+        oracle_ay: BytesN<32>,
+        enabled: bool,
+    ) -> Result<(), HumonicsError> {
+        let config: RegistryConfig = env.storage().instance().get(&CONFIG_KEY).ok_or(HumonicsError::Unauthorized)?;
+        config.governance_address.require_auth();
+        env.storage().persistent().set(&(symbol_short!("ORA"), oracle_ax, oracle_ay), &enabled);
+        Ok(())
+    }
+
+    pub fn is_trusted_oracle(
+        env: Env,
+        oracle_ax: BytesN<32>,
+        oracle_ay: BytesN<32>,
+    ) -> bool {
+        env.storage()
+            .persistent()
+            .get(&(symbol_short!("ORA"), oracle_ax, oracle_ay))
+            .unwrap_or(false)
     }
 
     pub fn get_certificate(

@@ -246,3 +246,89 @@ fn test_revoke_unauthorized() {
     let client_no_auth = CertificateRegistryClient::new(&env_no_auth, &env_no_auth.register_contract(None, CertificateRegistry));
     client_no_auth.revoke_certificate(&cert_id, &symbol_short!("fraud"));
 }
+
+#[test]
+fn test_issue_certificate_bn254_fr_reduced_content_hash() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let verifier_address = env.register(MockVerifier, ());
+    let client = CertificateRegistryClient::new(&env, &env.register(CertificateRegistry, ()));
+    client.initialize(&admin, &verifier_address);
+
+    // BN254 Fr modulus r + 1: raw 256-bit hash >= r, reduced mod r = 1
+    let mut r_plus_1: [u8; 32] = [
+        0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+        0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x02,
+    ];
+    let content_hash = BytesN::from_array(&env, &r_plus_1);
+    let mut reduced_signal = [0u8; 32];
+    reduced_signal[31] = 1;
+
+    let zk_proof = soroban_sdk::Bytes::from_slice(&env, b"proof_data");
+    let mut public_signals = Vec::new(&env);
+    public_signals.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+    public_signals.push_back(BytesN::from_array(&env, &reduced_signal).into_val(&env));
+    public_signals.push_back(1234567890u64.into_val(&env));
+
+    let did = Address::generate(&env).to_string();
+    env.as_contract(&verifier_address, || {
+        env.storage().instance().set(&symbol_short!("result"), &true);
+    });
+    env.mock_all_auths();
+
+    let cert_id = client.issue_certificate(
+        &content_hash,
+        &zk_proof,
+        &public_signals,
+        &did,
+        &symbol_short!("text"),
+    );
+    assert!(client.is_certified(&content_hash));
+    assert_ne!(cert_id, BytesN::from_array(&env, &[0u8; 32]));
+    let _ = &mut r_plus_1;
+}
+
+#[test]
+fn test_revoke_by_issuer_and_trusted_oracle() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let verifier_address = env.register(MockVerifier, ());
+    let client = CertificateRegistryClient::new(&env, &env.register(CertificateRegistry, ()));
+    client.initialize(&admin, &verifier_address);
+
+    env.mock_all_auths();
+
+    let ax = BytesN::from_array(&env, &[7u8; 32]);
+    let ay = BytesN::from_array(&env, &[8u8; 32]);
+    assert!(!client.is_trusted_oracle(&ax, &ay));
+    client.set_trusted_oracle(&ax, &ay, &true);
+    assert!(client.is_trusted_oracle(&ax, &ay));
+
+    let issuer = Address::generate(&env);
+    let other = Address::generate(&env);
+    let content_hash = BytesN::from_array(&env, &[9u8; 32]);
+    let zk_proof = soroban_sdk::Bytes::from_slice(&env, b"proof_data");
+    let mut public_signals = Vec::new(&env);
+    public_signals.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+    public_signals.push_back(content_hash.clone().into_val(&env));
+    public_signals.push_back(1234567890u64.into_val(&env));
+
+    env.as_contract(&verifier_address, || {
+        env.storage().instance().set(&symbol_short!("result"), &true);
+    });
+
+    let cert_id = client.issue_certificate(
+        &content_hash,
+        &zk_proof,
+        &public_signals,
+        &issuer.to_string(),
+        &symbol_short!("text"),
+    );
+
+    assert_eq!(
+        client.try_revoke_by_issuer(&cert_id, &other, &symbol_short!("bad")),
+        Err(Ok(HumonicsError::Unauthorized))
+    );
+    client.revoke_by_issuer(&cert_id, &issuer, &symbol_short!("self"));
+    assert!(!client.is_certified(&content_hash));
+}
