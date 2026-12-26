@@ -431,3 +431,47 @@ fn test_issue_batch_and_did_listing() {
     assert_eq!(ids.len(), 3);
     assert_eq!(client.get_certificates_by_did(&did).len(), 3);
 }
+
+#[test]
+fn test_revoke_by_issuer_with_did_stellar_prefix() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let issuer = Address::generate(&env);
+    let verifier_address = env.register(MockVerifier, ());
+    let client = CertificateRegistryClient::new(&env, &env.register(CertificateRegistry, ()));
+    client.initialize(&admin, &verifier_address);
+
+    env.as_contract(&verifier_address, || {
+        env.storage().instance().set(&symbol_short!("result"), &true);
+    });
+
+    // Build "did:stellar:<issuer>"
+    let raw = issuer.to_string();
+    let prefix = b"did:stellar:";
+    let total_len = prefix.len() + raw.len() as usize;
+    let mut buf = [0u8; 128];
+    buf[..prefix.len()].copy_from_slice(prefix);
+    let mut raw_buf = [0u8; 116];
+    raw.copy_into_slice(&mut raw_buf[..raw.len() as usize]);
+    buf[prefix.len()..total_len].copy_from_slice(&raw_buf[..raw.len() as usize]);
+    let did = String::from_bytes(&env, &buf[..total_len]);
+
+    let content_hash = BytesN::from_array(&env, &[77u8; 32]);
+    let mut signals = Vec::new(&env);
+    signals.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+    signals.push_back(content_hash.clone().into_val(&env));
+    signals.push_back(1000u64.into_val(&env));
+
+    let cert_id = client.issue_certificate(
+        &content_hash,
+        &soroban_sdk::Bytes::from_slice(&env, b"proof_data"),
+        &signals,
+        &did,
+        &symbol_short!("text"),
+    );
+
+    client.revoke_by_issuer(&cert_id, &issuer, &symbol_short!("self"));
+    assert!(!client.is_certified(&content_hash));
+}

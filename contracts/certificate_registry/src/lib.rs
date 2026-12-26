@@ -139,7 +139,7 @@ impl CertificateRegistry {
             return Err(HumonicsError::AlreadyRevoked);
         }
 
-        if certificate.did != issuer.to_string() {
+        if !did_matches_issuer(&env, &certificate.did, &issuer) {
             return Err(HumonicsError::Unauthorized);
         }
 
@@ -328,4 +328,24 @@ impl CertificateRegistry {
         );
         bool::try_from_val(&env, &result_val).unwrap_or(false)
     }
+}
+
+/// Checks whether `stored_did` matches either `G...` or `did:stellar:G...` for `issuer`.
+fn did_matches_issuer(env: &Env, stored_did: &String, issuer: &Address) -> bool {
+    let raw = issuer.to_string();
+    if stored_did == &raw {
+        return true;
+    }
+    let prefix = b"did:stellar:";
+    let total_len = prefix.len() + raw.len() as usize;
+    if stored_did.len() as usize != total_len || total_len > 128 {
+        return false;
+    }
+    let mut expected = [0u8; 128];
+    expected[..prefix.len()].copy_from_slice(prefix);
+    let mut raw_buf = [0u8; 116];
+    raw.copy_into_slice(&mut raw_buf[..raw.len() as usize]);
+    expected[prefix.len()..total_len].copy_from_slice(&raw_buf[..raw.len() as usize]);
+    let expected_str = String::from_bytes(env, &expected[..total_len]);
+    stored_did == &expected_str
 }
