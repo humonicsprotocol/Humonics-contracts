@@ -88,6 +88,13 @@ pub fn revoke_certificate(env: Env, cert_id: BytesN<32>, reason: Symbol) -> Resu
 pub fn revoke_by_issuer(env: Env, cert_id: BytesN<32>, issuer: Address, reason: Symbol) -> Result<(), HumonicsError>;
 pub fn set_fee_config(env: Env, fee_token: Address, treasury: Address, issuance_fee: i128) -> Result<(), HumonicsError>;
 pub fn get_fee_config(env: Env) -> Option<FeeConfig>;
+pub fn set_license_fee_bps(env: Env, fee_bps: u32) -> Result<(), HumonicsError>;
+pub fn get_license_fee_bps(env: Env) -> u32;
+pub fn set_license_price(env: Env, cert_id: BytesN<32>, issuer: Address, token: Address, price: i128, recipient: Address) -> Result<(), HumonicsError>;
+pub fn get_license_price(env: Env, cert_id: BytesN<32>) -> Option<LicenseTerms>;
+pub fn purchase_license(env: Env, buyer: Address, cert_id: BytesN<32>) -> Result<(), HumonicsError>;
+pub fn has_license(env: Env, cert_id: BytesN<32>, buyer: Address) -> bool;
+pub fn get_license_timestamp(env: Env, cert_id: BytesN<32>, buyer: Address) -> Option<u64>;
 pub fn set_trusted_oracle(env: Env, oracle_ax: BytesN<32>, oracle_ay: BytesN<32>, enabled: bool) -> Result<(), HumonicsError>;
 pub fn is_trusted_oracle(env: Env, oracle_ax: BytesN<32>, oracle_ay: BytesN<32>) -> bool;
 pub fn get_certificate(env: Env, cert_id: BytesN<32>) -> Option<Certificate>;
