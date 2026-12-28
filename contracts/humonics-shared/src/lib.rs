@@ -76,6 +76,14 @@ pub struct LicenseTerms {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleMetadata {
+    pub domain: String,
+    pub tier: Symbol,
+    pub enabled: bool,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BatchIssueItem {
     pub content_hash: BytesN<32>,
     pub zk_proof: soroban_sdk::Bytes,

@@ -4,9 +4,9 @@ use soroban_sdk::{
     Symbol, TryFromVal, Val, Vec, xdr::ToXdr,
 };
 use humonics_shared::{
-    BatchIssueItem, Certificate, FeeConfig, HumonicsError, LicenseTerms, RegistryConfig,
-    CONFIG_KEY, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
-    PERSISTENT_LIFETIME_THRESHOLD,
+    BatchIssueItem, Certificate, FeeConfig, HumonicsError, LicenseTerms, OracleMetadata,
+    RegistryConfig, CONFIG_KEY, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD,
+    PERSISTENT_BUMP_AMOUNT, PERSISTENT_LIFETIME_THRESHOLD,
 };
 
 mod test;
@@ -145,16 +145,21 @@ impl CertificateRegistry {
             return Err(HumonicsError::InvalidAmount);
         }
 
-        let key = (symbol_short!("LIC"), cert_id);
+        let key = (symbol_short!("LIC"), cert_id.clone());
         if price == 0 {
             env.storage().persistent().remove(&key);
         } else {
             env.storage().persistent().set(&key, &LicenseTerms {
-                token,
-                recipient,
+                token: token.clone(),
+                recipient: recipient.clone(),
                 price,
             });
+            env.storage().persistent().extend_ttl(&key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         }
+        env.events().publish(
+            (symbol_short!("LIC"), symbol_short!("SET")),
+            (cert_id, token, price, recipient),
+        );
         Ok(())
     }
 
@@ -184,7 +189,7 @@ impl CertificateRegistry {
             .get(&(symbol_short!("LIC"), cert_id.clone()))
             .ok_or(HumonicsError::LicenseNotAvailable)?;
 
-        let receipt_key = (symbol_short!("LICD"), cert_id, buyer.clone());
+        let receipt_key = (symbol_short!("LICD"), cert_id.clone(), buyer.clone());
         if env.storage().persistent().has(&receipt_key) {
             return Err(HumonicsError::AlreadyLicensed);
         }
@@ -211,6 +216,11 @@ impl CertificateRegistry {
         }
 
         env.storage().persistent().set(&receipt_key, &env.ledger().timestamp());
+        env.storage().persistent().extend_ttl(&receipt_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("LIC"), symbol_short!("BOUGHT")),
+            (cert_id, buyer, terms.price, protocol_fee),
+        );
         Ok(())
     }
 
@@ -225,7 +235,7 @@ impl CertificateRegistry {
     pub fn revoke_certificate(
         env: Env,
         cert_id: BytesN<32>,
-        _reason: Symbol,
+        reason: Symbol,
     ) -> Result<(), HumonicsError> {
         let mut certificate: Certificate = env.storage().persistent()
             .get(&cert_id)
@@ -240,6 +250,11 @@ impl CertificateRegistry {
 
         certificate.revoked_at = Some(env.ledger().timestamp());
         env.storage().persistent().set(&cert_id, &certificate);
+        env.storage().persistent().extend_ttl(&cert_id, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("CERT"), symbol_short!("REVOKED")),
+            (cert_id, reason),
+        );
         Ok(())
     }
 
@@ -248,7 +263,7 @@ impl CertificateRegistry {
         env: Env,
         cert_id: BytesN<32>,
         issuer: Address,
-        _reason: Symbol,
+        reason: Symbol,
     ) -> Result<(), HumonicsError> {
         issuer.require_auth();
 
@@ -266,6 +281,11 @@ impl CertificateRegistry {
 
         certificate.revoked_at = Some(env.ledger().timestamp());
         env.storage().persistent().set(&cert_id, &certificate);
+        env.storage().persistent().extend_ttl(&cert_id, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("CERT"), symbol_short!("REVOKED")),
+            (cert_id, reason),
+        );
         Ok(())
     }
 
@@ -278,8 +298,54 @@ impl CertificateRegistry {
     ) -> Result<(), HumonicsError> {
         let config: RegistryConfig = env.storage().instance().get(&CONFIG_KEY).ok_or(HumonicsError::Unauthorized)?;
         config.governance_address.require_auth();
-        env.storage().persistent().set(&(symbol_short!("ORA"), oracle_ax, oracle_ay), &enabled);
+        let ora_key = (symbol_short!("ORA"), oracle_ax.clone(), oracle_ay.clone());
+        env.storage().persistent().set(&ora_key, &enabled);
+        env.storage().persistent().extend_ttl(&ora_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("ORACLE"), symbol_short!("UPDATED")),
+            (oracle_ax, oracle_ay, enabled),
+        );
         Ok(())
+    }
+
+    /// Governance-only registration of a trusted oracle / SEP-12 anchor with
+    /// human-readable metadata (`domain`, `tier`) and active status.
+    pub fn set_oracle_metadata(
+        env: Env,
+        oracle_ax: BytesN<32>,
+        oracle_ay: BytesN<32>,
+        domain: String,
+        tier: Symbol,
+        enabled: bool,
+    ) -> Result<(), HumonicsError> {
+        let config: RegistryConfig = env.storage().instance().get(&CONFIG_KEY).ok_or(HumonicsError::Unauthorized)?;
+        config.governance_address.require_auth();
+        let ora_key = (symbol_short!("ORA"), oracle_ax.clone(), oracle_ay.clone());
+        env.storage().persistent().set(&ora_key, &enabled);
+        env.storage().persistent().extend_ttl(&ora_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        let meta_key = (symbol_short!("ORAMETA"), oracle_ax.clone(), oracle_ay.clone());
+        let meta = OracleMetadata {
+            domain: domain.clone(),
+            tier: tier.clone(),
+            enabled,
+        };
+        env.storage().persistent().set(&meta_key, &meta);
+        env.storage().persistent().extend_ttl(&meta_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.events().publish(
+            (symbol_short!("ORACLE"), symbol_short!("UPDATED")),
+            (oracle_ax, oracle_ay, domain, tier, enabled),
+        );
+        Ok(())
+    }
+
+    pub fn get_oracle_metadata(
+        env: Env,
+        oracle_ax: BytesN<32>,
+        oracle_ay: BytesN<32>,
+    ) -> Option<OracleMetadata> {
+        env.storage()
+            .persistent()
+            .get(&(symbol_short!("ORAMETA"), oracle_ax, oracle_ay))
     }
 
     pub fn is_trusted_oracle(
@@ -458,11 +524,16 @@ impl CertificateRegistry {
             env.storage().persistent().extend_ttl(&c2idx_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         }
 
-        let did_key = (symbol_short!("DID"), did);
+        let did_key = (symbol_short!("DID"), did.clone());
         let mut did_certs: Vec<BytesN<32>> = env.storage().persistent().get(&did_key).unwrap_or_else(|| Vec::new(env));
         did_certs.push_back(cert_id.clone());
         env.storage().persistent().set(&did_key, &did_certs);
         env.storage().persistent().extend_ttl(&did_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+
+        env.events().publish(
+            (symbol_short!("CERT"), symbol_short!("ISSUED")),
+            (cert_id.clone(), content_hash, did, timestamp),
+        );
 
         Ok(cert_id)
     }

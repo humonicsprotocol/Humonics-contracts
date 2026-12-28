@@ -594,3 +594,62 @@ fn test_content_licensing_blocked_when_revoked() {
         Err(Ok(HumonicsError::AlreadyRevoked))
     );
 }
+
+#[test]
+fn test_oracle_metadata_and_contract_events() {
+    use soroban_sdk::testutils::Events as _;
+
+    let env = Env::default();
+    let (client, admin, _verifier) = setup_registry(&env);
+
+    let ax = BytesN::from_array(&env, &[55u8; 32]);
+    let ay = BytesN::from_array(&env, &[56u8; 32]);
+    let domain = String::from_str(&env, "anchor.example.org");
+    let tier = symbol_short!("sep12");
+
+    assert_eq!(client.get_oracle_metadata(&ax, &ay), None);
+    client.set_oracle_metadata(&ax, &ay, &domain, &tier, &true);
+    assert_eq!(env.events().all().events().len(), 1);
+
+    assert!(client.is_trusted_oracle(&ax, &ay));
+    let meta = client.get_oracle_metadata(&ax, &ay).unwrap();
+    assert_eq!(meta.domain, domain);
+    assert_eq!(meta.tier, tier);
+    assert!(meta.enabled);
+
+    // Issue a cert attested by the newly registered anchor
+    let creator = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let token_id = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    soroban_sdk::token::StellarAssetClient::new(&env, &token_id).mint(&buyer, &500);
+
+    let content_hash = BytesN::from_array(&env, &[60u8; 32]);
+    let signals = make_signals(
+        &env,
+        BytesN::from_array(&env, &[61u8; 32]),
+        content_hash.clone(),
+        5000u64,
+        ax.clone(),
+        ay.clone(),
+    );
+    let cert_id = client.issue_certificate(
+        &content_hash,
+        &Bytes::from_slice(&env, b"proof_data"),
+        &signals,
+        &creator.to_string(),
+        &symbol_short!("text"),
+    );
+    assert_eq!(env.events().all().events().len(), 1);
+
+    client.set_license_price(&cert_id, &creator, &token_id, &200, &creator);
+    assert_eq!(env.events().all().events().len(), 1);
+    client.purchase_license(&buyer, &cert_id);
+    assert!(env.events().all().events().len() >= 1); // includes SAC transfer event + LIC/BOUGHT
+    client.revoke_by_issuer(&cert_id, &creator, &symbol_short!("self"));
+    assert_eq!(env.events().all().events().len(), 1);
+
+    // Disabling via set_oracle_metadata revokes trust while preserving metadata history
+    client.set_oracle_metadata(&ax, &ay, &domain, &tier, &false);
+    assert!(!client.is_trusted_oracle(&ax, &ay));
+    assert!(!client.get_oracle_metadata(&ax, &ay).unwrap().enabled);
+}
