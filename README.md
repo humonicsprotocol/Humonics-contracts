@@ -47,7 +47,7 @@ A suite of Soroban smart contracts (`soroban-sdk` 30.1.0 / Stellar Protocol 25+)
 > **Note:** `soroban-sdk` 30.1.0 requires `stellar contract build` (target `wasm32v1-none`) rather than `cargo build --target wasm32-unknown-unknown`.
 
 ```bash
-# Run all workspace unit tests (29 tests)
+# Run all workspace unit tests (36 tests)
 cargo test --workspace
 
 # Build optimized release WASM contracts
@@ -102,7 +102,7 @@ pub fn get_cert_id_by_hash(env: Env, content_hash: BytesN<32>) -> BytesN<32>;
 ### `VerificationGateway`
 
 ```rust
-pub fn initialize(env: Env, certificate_registry_address: Address);
+pub fn initialize(env: Env, admin: Address, certificate_registry_address: Address);
 pub fn update_registry(env: Env, new_registry_address: Address);
 pub fn verify(env: Env, content_hash: BytesN<32>) -> Result<VerificationResult, VerificationGatewayError>;
 pub fn verify_c2pa(env: Env, c2pa_hash: BytesN<32>) -> Result<VerificationResult, HumonicsError>;
@@ -127,7 +127,10 @@ pub fn total_staked(env: Env) -> i128;
 
 ## Security Considerations
 
+- **Trusted Oracle Enforcement**: `issue_internal` requires all 5 `human_auth.circom` public signals and verifies `is_trusted_oracle(oracle_ax, oracle_ay)` before accepting a certificate (rejects untrusted keys with `HumonicsError::UntrustedOracle`).
+- **Commitment Replay Protection**: `CertificateRegistry` marks each used `human_commitment` on-chain so the same proof cannot be replayed across multiple content hashes.
 - **BN254 Scalar Field Matching**: `CertificateRegistry` compares `content_hash` modulo the BN254 scalar field (`Bn254Fr`) so 256-bit SHA-256 digests reduced by Circom/`snarkjs` match on-chain.
+- **Contract Authorization**: `VerificationGateway::update_registry` requires admin auth, and `HUMToken` enforces caller auth on `transfer`, `stake`, and `unstake`.
 - **Issuer & Governance Revocation**: `revoke_by_issuer` accepts both raw `G...` addresses and `did:stellar:G...` DIDs with `issuer.require_auth()`.
 - **Mainnet Audit**: Do not deploy to mainnet without a completed third-party security audit.
 
