@@ -247,6 +247,7 @@ fn val_to_fr(env: &Env, val: Val) -> Option<Bn254Fr> {
 
 #[cfg(test)]
 mod test {
+    extern crate std;
     use super::*;
     use ark_bn254::{Fr as ArkFr, G1Affine, G2Affine};
     use ark_ec::{AffineRepr, CurveGroup};
@@ -352,5 +353,95 @@ mod test {
         let mut bad_signals: Vec<Val> = Vec::new(&env);
         bad_signals.push_back(43u64.into_val(&env));
         assert!(!client.verify(&bytes, &bad_signals));
+    }
+
+    fn hex_nibble(b: u8) -> u8 {
+        match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => panic!("invalid hex byte"),
+        }
+    }
+
+    fn decode_hex<const N: usize>(s: &str) -> [u8; N] {
+        let bytes = s.as_bytes();
+        assert_eq!(bytes.len(), N * 2, "unexpected hex length");
+        let mut out = [0u8; N];
+        for i in 0..N {
+            out[i] = (hex_nibble(bytes[2 * i]) << 4) | hex_nibble(bytes[2 * i + 1]);
+        }
+        out
+    }
+
+    fn json_str<'a>(json: &'a str, key: &str) -> &'a str {
+        let marker = std::format!("\"{}\": \"", key);
+        let start = json.find(&marker).expect("key not found") + marker.len();
+        let end = json[start..].find('"').expect("closing quote not found") + start;
+        &json[start..end]
+    }
+
+    fn json_str_array<'a>(json: &'a str, key: &str) -> std::vec::Vec<&'a str> {
+        let marker = std::format!("\"{}\": [", key);
+        let start = json.find(&marker).expect("array key not found") + marker.len();
+        let end = json[start..].find(']').expect("closing bracket not found") + start;
+        json[start..end]
+            .split('"')
+            .enumerate()
+            .filter(|(i, _)| i % 2 == 1)
+            .map(|(_, s)| s)
+            .collect()
+    }
+
+    #[test]
+    fn test_real_snarkjs_human_auth_proof_e2e() {
+        let json = include_str!("fixtures/human_auth_proof.json");
+        let env = Env::default();
+        let admin = Address::generate(&env);
+        let contract_id = env.register(Groth16Verifier, ());
+        let client = Groth16VerifierClient::new(&env, &contract_id);
+
+        let ic_strs = json_str_array(json, "ic");
+        assert_eq!(ic_strs.len(), 7, "human_auth VK must have 6 public signals + 1");
+        let mut ic = Vec::new(&env);
+        for item in ic_strs {
+            ic.push_back(BytesN::<64>::from_array(&env, &decode_hex::<64>(item)));
+        }
+
+        let vk = VerificationKey {
+            alpha_g1: BytesN::<64>::from_array(&env, &decode_hex::<64>(json_str(json, "alpha_g1"))),
+            beta_g2: BytesN::<128>::from_array(&env, &decode_hex::<128>(json_str(json, "beta_g2"))),
+            gamma_g2: BytesN::<128>::from_array(&env, &decode_hex::<128>(json_str(json, "gamma_g2"))),
+            delta_g2: BytesN::<128>::from_array(&env, &decode_hex::<128>(json_str(json, "delta_g2"))),
+            ic,
+        };
+        client.initialize(&admin, &vk);
+
+        let proof_bytes = decode_hex::<256>(json_str(json, "proof_bytes"));
+        let proof = Bytes::from_slice(&env, &proof_bytes);
+
+        let sig_strs = json_str_array(json, "public_signals");
+        assert_eq!(sig_strs.len(), 6);
+        let mut signals: Vec<Val> = Vec::new(&env);
+        for s in &sig_strs {
+            signals.push_back(BytesN::<32>::from_array(&env, &decode_hex::<32>(s)).into_val(&env));
+        }
+
+        // Real snarkjs Groth16 proof must verify on Soroban's native BN254 host functions
+        assert!(client.verify(&proof, &signals));
+
+        // Tampering with nullifier (index 3) must fail
+        let mut bad_nullifier_arr = decode_hex::<32>(sig_strs[3]);
+        bad_nullifier_arr[31] ^= 1;
+        let mut bad_signals = signals.clone();
+        bad_signals.set(3, BytesN::<32>::from_array(&env, &bad_nullifier_arr).into_val(&env));
+        assert!(!client.verify(&proof, &bad_signals));
+
+        // Tampering with oracleAx (index 4) must fail
+        let mut bad_oracle_arr = decode_hex::<32>(sig_strs[4]);
+        bad_oracle_arr[31] ^= 1;
+        let mut bad_oracle_signals = signals;
+        bad_oracle_signals.set(4, BytesN::<32>::from_array(&env, &bad_oracle_arr).into_val(&env));
+        assert!(!client.verify(&proof, &bad_oracle_signals));
     }
 }
