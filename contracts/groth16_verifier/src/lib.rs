@@ -11,6 +11,8 @@ use soroban_sdk::{
 
 const VK_KEY: Symbol = symbol_short!("VK");
 const ADMIN_KEY: Symbol = symbol_short!("ADMIN");
+const INSTANCE_LIFETIME_THRESHOLD: u32 = 17_280;
+const INSTANCE_BUMP_AMOUNT: u32 = 518_400;
 
 /// Standard 256-byte Groth16 proof size:
 /// pi_a (64 bytes) || pi_b (128 bytes) || pi_c (64 bytes).
@@ -68,6 +70,7 @@ impl Groth16Verifier {
         }
         env.storage().instance().set(&ADMIN_KEY, &admin);
         env.storage().instance().set(&VK_KEY, &vk);
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         Ok(())
     }
 
@@ -84,6 +87,7 @@ impl Groth16Verifier {
             return Err(VerifierError::InvalidVerificationKey);
         }
         env.storage().instance().set(&VK_KEY, &vk);
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         Ok(())
     }
 
@@ -105,6 +109,7 @@ impl Groth16Verifier {
         proof: Groth16Proof,
         public_inputs: Vec<U256>,
     ) -> Result<bool, VerifierError> {
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         let vk: VerificationKey = env
             .storage()
             .instance()

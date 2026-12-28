@@ -115,3 +115,9 @@ pub const CONFIG_KEY: Symbol = soroban_sdk::symbol_short!("CFG");
 pub const TOTAL_SUPPLY_KEY: Symbol = soroban_sdk::symbol_short!("TOTAL");
 pub const TOTAL_STAKED_KEY: Symbol = soroban_sdk::symbol_short!("TSTAKED");
 pub const BALANCE_KEY: Symbol = soroban_sdk::symbol_short!("BAL");
+
+// Soroban ledger TTL parameters (~5s/ledger: 17_280 ≈ 1 day, 518_400 ≈ 30 days)
+pub const INSTANCE_LIFETIME_THRESHOLD: u32 = 17_280;
+pub const INSTANCE_BUMP_AMOUNT: u32 = 518_400;
+pub const PERSISTENT_LIFETIME_THRESHOLD: u32 = 17_280;
+pub const PERSISTENT_BUMP_AMOUNT: u32 = 518_400;

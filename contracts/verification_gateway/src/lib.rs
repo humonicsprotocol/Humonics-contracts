@@ -1,6 +1,9 @@
 #![no_std]
 use soroban_sdk::{symbol_short, Address, BytesN, Symbol, Vec, Env, IntoVal, Val};
-use humonics_shared::{Certificate, VerificationResult, GatewayConfig, HumonicsError, CONFIG_KEY};
+use humonics_shared::{
+    Certificate, GatewayConfig, HumonicsError, VerificationResult, CONFIG_KEY,
+    INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD,
+};
 
 mod test;
 
@@ -20,6 +23,7 @@ impl VerificationGateway {
         let config: GatewayConfig = env.storage().instance()
             .get(&CONFIG_KEY)
             .ok_or(HumonicsError::CertificateRegistryNotSet)?;
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
 
         let cert_registry_address = config.certificate_registry_address;
 
@@ -79,6 +83,7 @@ impl VerificationGateway {
         let config: GatewayConfig = env.storage().instance()
             .get(&CONFIG_KEY)
             .ok_or(HumonicsError::CertificateRegistryNotSet)?;
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
 
         let mut args: Vec<Val> = Vec::new(&env);
         args.push_back(c2pa_hash.into_val(&env));
@@ -144,6 +149,7 @@ impl VerificationGateway {
 
         env.storage().instance().set(&symbol_short!("ADMIN"), &admin);
         env.storage().instance().set(&CONFIG_KEY, &config);
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
     }
 
     pub fn update_registry(
@@ -161,6 +167,7 @@ impl VerificationGateway {
 
         config.certificate_registry_address = new_registry_address;
         env.storage().instance().set(&CONFIG_KEY, &config);
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
     }
 
     pub fn get_config(env: Env) -> GatewayConfig {

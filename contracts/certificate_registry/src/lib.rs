@@ -4,7 +4,9 @@ use soroban_sdk::{
     Symbol, TryFromVal, Val, Vec, xdr::ToXdr,
 };
 use humonics_shared::{
-    BatchIssueItem, Certificate, FeeConfig, HumonicsError, LicenseTerms, RegistryConfig, CONFIG_KEY,
+    BatchIssueItem, Certificate, FeeConfig, HumonicsError, LicenseTerms, RegistryConfig,
+    CONFIG_KEY, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
+    PERSISTENT_LIFETIME_THRESHOLD,
 };
 
 mod test;
@@ -356,6 +358,7 @@ impl CertificateRegistry {
         };
 
         env.storage().instance().set(&CONFIG_KEY, &config);
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
     }
 
     fn issue_internal(
@@ -377,6 +380,7 @@ impl CertificateRegistry {
         }
 
         let config: RegistryConfig = env.storage().instance().get(&CONFIG_KEY).ok_or(HumonicsError::Unauthorized)?;
+        env.storage().instance().extend_ttl(INSTANCE_LIFETIME_THRESHOLD, INSTANCE_BUMP_AMOUNT);
 
         if Self::is_certified(env.clone(), content_hash.clone()) {
             return Err(HumonicsError::AlreadyCertified);
@@ -387,8 +391,9 @@ impl CertificateRegistry {
         }
 
         // Expect human_auth.circom public signals:
-        // [0] humanCommitment, [1] out_contentHash, [2] out_timestamp, [3] oracleAx, [4] oracleAy
-        if public_signals.len() < 5 {
+        // [0] humanCommitment, [1] out_contentHash, [2] out_timestamp,
+        // [3] nullifier (Poseidon(nonce)), [4] oracleAx, [5] oracleAy
+        if public_signals.len() < 6 {
             return Err(HumonicsError::InvalidProof);
         }
 
@@ -398,9 +403,11 @@ impl CertificateRegistry {
             .map_err(|_| HumonicsError::InvalidProof)?;
         let timestamp = u64::try_from_val(env, &public_signals.get(2).unwrap())
             .map_err(|_| HumonicsError::InvalidProof)?;
-        let oracle_ax = BytesN::<32>::try_from_val(env, &public_signals.get(3).unwrap())
+        let nullifier = BytesN::<32>::try_from_val(env, &public_signals.get(3).unwrap())
             .map_err(|_| HumonicsError::InvalidProof)?;
-        let oracle_ay = BytesN::<32>::try_from_val(env, &public_signals.get(4).unwrap())
+        let oracle_ax = BytesN::<32>::try_from_val(env, &public_signals.get(4).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+        let oracle_ay = BytesN::<32>::try_from_val(env, &public_signals.get(5).unwrap())
             .map_err(|_| HumonicsError::InvalidProof)?;
 
         if !Self::is_trusted_oracle(env.clone(), oracle_ax, oracle_ay) {
@@ -411,8 +418,8 @@ impl CertificateRegistry {
             return Err(HumonicsError::InvalidProof);
         }
 
-        let commitment_key = (symbol_short!("USED"), human_commitment.clone());
-        if env.storage().persistent().has(&commitment_key) {
+        let nullifier_key = (symbol_short!("NULL"), nullifier);
+        if env.storage().persistent().has(&nullifier_key) {
             return Err(HumonicsError::InvalidProof);
         }
 
@@ -431,21 +438,31 @@ impl CertificateRegistry {
         };
 
         env.storage().persistent().set(&cert_id, &certificate);
+        env.storage().persistent().extend_ttl(&cert_id, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         env.storage().persistent().set(&content_hash, &cert_id);
-        env.storage().persistent().set(&commitment_key, &true);
+        env.storage().persistent().extend_ttl(&content_hash, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+        env.storage().persistent().set(&nullifier_key, &true);
+        env.storage().persistent().extend_ttl(&nullifier_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
 
         if expires_at > 0 {
-            env.storage().persistent().set(&(cert_id.clone(), symbol_short!("EXP")), &expires_at);
+            let exp_key = (cert_id.clone(), symbol_short!("EXP"));
+            env.storage().persistent().set(&exp_key, &expires_at);
+            env.storage().persistent().extend_ttl(&exp_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         }
         if c2pa_hash != zero {
-            env.storage().persistent().set(&(cert_id.clone(), symbol_short!("C2PA")), &c2pa_hash);
-            env.storage().persistent().set(&(symbol_short!("C2IDX"), c2pa_hash), &cert_id);
+            let c2pa_key = (cert_id.clone(), symbol_short!("C2PA"));
+            let c2idx_key = (symbol_short!("C2IDX"), c2pa_hash.clone());
+            env.storage().persistent().set(&c2pa_key, &c2pa_hash);
+            env.storage().persistent().extend_ttl(&c2pa_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+            env.storage().persistent().set(&c2idx_key, &cert_id);
+            env.storage().persistent().extend_ttl(&c2idx_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
         }
 
         let did_key = (symbol_short!("DID"), did);
         let mut did_certs: Vec<BytesN<32>> = env.storage().persistent().get(&did_key).unwrap_or_else(|| Vec::new(env));
         did_certs.push_back(cert_id.clone());
         env.storage().persistent().set(&did_key, &did_certs);
+        env.storage().persistent().extend_ttl(&did_key, PERSISTENT_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
 
         Ok(cert_id)
     }

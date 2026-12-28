@@ -42,9 +42,10 @@ fn make_signals(
     oracle_ay: BytesN<32>,
 ) -> Vec<Val> {
     let mut signals = Vec::new(env);
-    signals.push_back(commitment.into_val(env));
+    signals.push_back(commitment.clone().into_val(env));
     signals.push_back(content_hash.into_val(env));
     signals.push_back(timestamp.into_val(env));
+    signals.push_back(commitment.into_val(env)); // nullifier placeholder matching unique commitment per test
     signals.push_back(oracle_ax.into_val(env));
     signals.push_back(oracle_ay.into_val(env));
     signals
@@ -127,21 +128,33 @@ fn test_issue_certificate_untrusted_oracle_rejected() {
 }
 
 #[test]
-fn test_issue_certificate_replayed_commitment_rejected() {
+fn test_issue_certificate_replayed_nullifier_rejected() {
     let env = Env::default();
     let (client, _admin, _verifier) = setup_registry(&env);
     let (ax, ay) = oracle_keys(&env);
-    let commitment = BytesN::from_array(&env, &[2u8; 32]);
+    let nullifier = BytesN::from_array(&env, &[42u8; 32]);
     let zk_proof = Bytes::from_slice(&env, b"proof_data");
     let did = Address::generate(&env).to_string();
 
     let hash1 = BytesN::from_array(&env, &[10u8; 32]);
-    let sig1 = make_signals(&env, commitment.clone(), hash1.clone(), 1234567890u64, ax.clone(), ay.clone());
+    let mut sig1 = Vec::new(&env);
+    sig1.push_back(BytesN::from_array(&env, &[2u8; 32]).into_val(&env));
+    sig1.push_back(hash1.clone().into_val(&env));
+    sig1.push_back(1234567890u64.into_val(&env));
+    sig1.push_back(nullifier.clone().into_val(&env));
+    sig1.push_back(ax.clone().into_val(&env));
+    sig1.push_back(ay.clone().into_val(&env));
     client.issue_certificate(&hash1, &zk_proof, &sig1, &did, &symbol_short!("text"));
 
-    // Reuse same human_commitment for different content hash -> must fail
+    // Rotate human_commitment (e.g., different deviceBinding) with SAME nullifier -> must fail
     let hash2 = BytesN::from_array(&env, &[11u8; 32]);
-    let sig2 = make_signals(&env, commitment, hash2.clone(), 1234567890u64, ax, ay);
+    let mut sig2 = Vec::new(&env);
+    sig2.push_back(BytesN::from_array(&env, &[3u8; 32]).into_val(&env));
+    sig2.push_back(hash2.clone().into_val(&env));
+    sig2.push_back(1234567890u64.into_val(&env));
+    sig2.push_back(nullifier.into_val(&env));
+    sig2.push_back(ax.into_val(&env));
+    sig2.push_back(ay.into_val(&env));
     let result = client.try_issue_certificate(&hash2, &zk_proof, &sig2, &did, &symbol_short!("text"));
     assert_eq!(result, Err(Ok(HumonicsError::InvalidProof)));
 }
