@@ -130,6 +130,7 @@ impl VerificationGateway {
 
     pub fn initialize(
         env: Env,
+        admin: Address,
         certificate_registry_address: Address,
     ) {
 
@@ -141,6 +142,7 @@ impl VerificationGateway {
             certificate_registry_address,
         };
 
+        env.storage().instance().set(&symbol_short!("ADMIN"), &admin);
         env.storage().instance().set(&CONFIG_KEY, &config);
     }
 
@@ -148,6 +150,10 @@ impl VerificationGateway {
         env: Env,
         new_registry_address: Address,
     ) {
+        let admin: Address = env.storage().instance()
+            .get(&symbol_short!("ADMIN"))
+            .unwrap_or_else(|| panic!("Contract not initialized"));
+        admin.require_auth();
 
         let mut config: GatewayConfig = env.storage().instance()
             .get(&CONFIG_KEY)

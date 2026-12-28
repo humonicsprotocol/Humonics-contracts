@@ -32,6 +32,7 @@ impl HUMToken {
     }
 
     pub fn stake(env: Env, amount: i128, staker: Address) -> Result<(), HumonicsError> {
+        staker.require_auth();
 
         if amount <= 0 {
             return Err(HumonicsError::InvalidAmount);
@@ -87,6 +88,7 @@ impl HUMToken {
     }
 
     pub fn unstake(env: Env, amount: i128, staker: Address) -> Result<(), HumonicsError> {
+        staker.require_auth();
 
         if amount <= 0 {
             return Err(HumonicsError::InvalidAmount);
@@ -191,6 +193,7 @@ impl HUMToken {
     }
 
     pub fn transfer(env: Env, from: Address, to: Address, amount: i128) -> Result<(), HumonicsError> {
+        from.require_auth();
 
         if amount <= 0 {
             return Err(HumonicsError::InvalidAmount);

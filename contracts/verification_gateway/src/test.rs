@@ -33,9 +33,10 @@ impl MockRegistry {
 }
 
 fn setup_gateway(env: &Env) -> (VerificationGatewayClient, Address) {
-    let registry_address = env.register_contract(None, MockRegistry);
-    let client = VerificationGatewayClient::new(env, &env.register_contract(None, VerificationGateway));
-    client.initialize(&registry_address);
+    let admin = Address::generate(env);
+    let registry_address = env.register(MockRegistry, ());
+    let client = VerificationGatewayClient::new(env, &env.register(VerificationGateway, ()));
+    client.initialize(&admin, &registry_address);
     (client, registry_address)
 }
 
@@ -54,11 +55,31 @@ fn make_cert(env: &Env, revoked: bool) -> Certificate {
 #[test]
 fn test_initialize() {
     let env = Env::default();
+    let admin = Address::generate(&env);
     let registry_address = Address::generate(&env);
-    let client = VerificationGatewayClient::new(&env, &env.register_contract(None, VerificationGateway));
-    client.initialize(&registry_address);
+    let client = VerificationGatewayClient::new(&env, &env.register(VerificationGateway, ()));
+    client.initialize(&admin, &registry_address);
     let config = client.get_config();
     assert_eq!(config.certificate_registry_address, registry_address);
+}
+
+#[test]
+#[should_panic]
+fn test_update_registry_unauthorized() {
+    let env = Env::default();
+    let (client, _) = setup_gateway(&env);
+    let new_registry = Address::generate(&env);
+    client.update_registry(&new_registry);
+}
+
+#[test]
+fn test_update_registry_authorized() {
+    let env = Env::default();
+    let (client, _) = setup_gateway(&env);
+    let new_registry = Address::generate(&env);
+    env.mock_all_auths();
+    client.update_registry(&new_registry);
+    assert_eq!(client.get_config().certificate_registry_address, new_registry);
 }
 
 #[test]
