@@ -4,7 +4,7 @@ use soroban_sdk::{
     Symbol, TryFromVal, Val, Vec, xdr::ToXdr,
 };
 use humonics_shared::{
-    BatchIssueItem, Certificate, FeeConfig, HumonicsError, RegistryConfig, CONFIG_KEY,
+    BatchIssueItem, Certificate, FeeConfig, HumonicsError, LicenseTerms, RegistryConfig, CONFIG_KEY,
 };
 
 mod test;
@@ -99,6 +99,125 @@ impl CertificateRegistry {
 
     pub fn get_fee_config(env: Env) -> Option<FeeConfig> {
         env.storage().instance().get(&symbol_short!("FEE"))
+    }
+
+    /// Governance-only protocol fee (in basis points, 0..=10000) taken from
+    /// license purchases when a `FeeConfig` treasury is configured.
+    pub fn set_license_fee_bps(env: Env, fee_bps: u32) -> Result<(), HumonicsError> {
+        if fee_bps > 10_000 {
+            return Err(HumonicsError::InvalidAmount);
+        }
+        let config: RegistryConfig = env.storage().instance().get(&CONFIG_KEY).ok_or(HumonicsError::Unauthorized)?;
+        config.governance_address.require_auth();
+        env.storage().instance().set(&symbol_short!("LICBPS"), &fee_bps);
+        Ok(())
+    }
+
+    pub fn get_license_fee_bps(env: Env) -> u32 {
+        env.storage().instance().get(&symbol_short!("LICBPS")).unwrap_or(0)
+    }
+
+    /// Allows the certificate issuer to set (or clear with `price == 0`) on-chain
+    /// SAC/USDC licensing terms for a valid, non-revoked certificate.
+    pub fn set_license_price(
+        env: Env,
+        cert_id: BytesN<32>,
+        issuer: Address,
+        token: Address,
+        price: i128,
+        recipient: Address,
+    ) -> Result<(), HumonicsError> {
+        issuer.require_auth();
+
+        let certificate: Certificate = env.storage().persistent()
+            .get(&cert_id)
+            .ok_or(HumonicsError::CertNotFound)?;
+
+        if certificate.revoked_at.is_some() {
+            return Err(HumonicsError::AlreadyRevoked);
+        }
+        if !did_matches_issuer(&env, &certificate.did, &issuer) {
+            return Err(HumonicsError::Unauthorized);
+        }
+        if price < 0 {
+            return Err(HumonicsError::InvalidAmount);
+        }
+
+        let key = (symbol_short!("LIC"), cert_id);
+        if price == 0 {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &LicenseTerms {
+                token,
+                recipient,
+                price,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn get_license_price(env: Env, cert_id: BytesN<32>) -> Option<LicenseTerms> {
+        env.storage().persistent().get(&(symbol_short!("LIC"), cert_id))
+    }
+
+    /// Purchases a license for a certified, non-revoked, non-expired item in the
+    /// issuer's configured SAC token (e.g. USDC/XLM). Automatically splits the
+    /// optional governance `license_fee_bps` to the configured treasury.
+    pub fn purchase_license(
+        env: Env,
+        buyer: Address,
+        cert_id: BytesN<32>,
+    ) -> Result<(), HumonicsError> {
+        buyer.require_auth();
+
+        let certificate: Certificate = env.storage().persistent()
+            .get(&cert_id)
+            .ok_or(HumonicsError::CertNotFound)?;
+
+        if certificate.revoked_at.is_some() || Self::is_expired(env.clone(), cert_id.clone()) {
+            return Err(HumonicsError::LicenseNotAvailable);
+        }
+
+        let terms: LicenseTerms = env.storage().persistent()
+            .get(&(symbol_short!("LIC"), cert_id.clone()))
+            .ok_or(HumonicsError::LicenseNotAvailable)?;
+
+        let receipt_key = (symbol_short!("LICD"), cert_id, buyer.clone());
+        if env.storage().persistent().has(&receipt_key) {
+            return Err(HumonicsError::AlreadyLicensed);
+        }
+
+        let token_client = token::Client::new(&env, &terms.token);
+        let fee_bps = Self::get_license_fee_bps(env.clone());
+        let protocol_fee = if fee_bps > 0 {
+            if let Some(fee_cfg) = Self::get_fee_config(env.clone()) {
+                let fee = terms.price.saturating_mul(fee_bps as i128) / 10_000;
+                if fee > 0 {
+                    token_client.transfer(&buyer, &fee_cfg.treasury, &fee);
+                }
+                fee
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        let creator_amount = terms.price - protocol_fee;
+        if creator_amount > 0 {
+            token_client.transfer(&buyer, &terms.recipient, &creator_amount);
+        }
+
+        env.storage().persistent().set(&receipt_key, &env.ledger().timestamp());
+        Ok(())
+    }
+
+    pub fn has_license(env: Env, cert_id: BytesN<32>, buyer: Address) -> bool {
+        env.storage().persistent().has(&(symbol_short!("LICD"), cert_id, buyer))
+    }
+
+    pub fn get_license_timestamp(env: Env, cert_id: BytesN<32>, buyer: Address) -> Option<u64> {
+        env.storage().persistent().get(&(symbol_short!("LICD"), cert_id, buyer))
     }
 
     pub fn revoke_certificate(
@@ -267,15 +386,33 @@ impl CertificateRegistry {
             return Err(HumonicsError::InvalidProof);
         }
 
-        if public_signals.len() < 3 {
+        // Expect human_auth.circom public signals:
+        // [0] humanCommitment, [1] out_contentHash, [2] out_timestamp, [3] oracleAx, [4] oracleAy
+        if public_signals.len() < 5 {
             return Err(HumonicsError::InvalidProof);
         }
 
-        let human_commitment: BytesN<32> = public_signals.get(0).unwrap().into_val(env);
-        let content_hash_signal: BytesN<32> = public_signals.get(1).unwrap().into_val(env);
-        let timestamp: u64 = public_signals.get(2).unwrap().into_val(env);
+        let human_commitment = BytesN::<32>::try_from_val(env, &public_signals.get(0).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+        let content_hash_signal = BytesN::<32>::try_from_val(env, &public_signals.get(1).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+        let timestamp = u64::try_from_val(env, &public_signals.get(2).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+        let oracle_ax = BytesN::<32>::try_from_val(env, &public_signals.get(3).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+        let oracle_ay = BytesN::<32>::try_from_val(env, &public_signals.get(4).unwrap())
+            .map_err(|_| HumonicsError::InvalidProof)?;
+
+        if !Self::is_trusted_oracle(env.clone(), oracle_ax, oracle_ay) {
+            return Err(HumonicsError::UntrustedOracle);
+        }
 
         if Bn254Fr::from_bytes(content_hash_signal) != Bn254Fr::from_bytes(content_hash.clone()) {
+            return Err(HumonicsError::InvalidProof);
+        }
+
+        let commitment_key = (symbol_short!("USED"), human_commitment.clone());
+        if env.storage().persistent().has(&commitment_key) {
             return Err(HumonicsError::InvalidProof);
         }
 
@@ -295,6 +432,7 @@ impl CertificateRegistry {
 
         env.storage().persistent().set(&cert_id, &certificate);
         env.storage().persistent().set(&content_hash, &cert_id);
+        env.storage().persistent().set(&commitment_key, &true);
 
         if expires_at > 0 {
             env.storage().persistent().set(&(cert_id.clone(), symbol_short!("EXP")), &expires_at);

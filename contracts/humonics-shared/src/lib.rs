@@ -68,6 +68,14 @@ pub struct FeeConfig {
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LicenseTerms {
+    pub token: Address,
+    pub recipient: Address,
+    pub price: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BatchIssueItem {
     pub content_hash: BytesN<32>,
     pub zk_proof: soroban_sdk::Bytes,
@@ -95,6 +103,9 @@ pub enum HumonicsError {
     CertificateRegistryNotSet = 12,
     VerificationFailed = 13,
     InvalidInputs = 14,
+    UntrustedOracle = 15,
+    LicenseNotAvailable = 16,
+    AlreadyLicensed = 17,
 }
 
 pub const CERT_KEY: Symbol = soroban_sdk::symbol_short!("CERT");
